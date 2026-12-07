@@ -29,13 +29,14 @@ video{width:100%;max-height:60vh;border-radius:12px;background:#000;display:bloc
 .save{width:100%;background:var(--acc);color:#000}
 .hd{display:flex;align-items:center;gap:8px;margin:10px 2px;color:var(--mute);font-size:14px}
 .bar{height:6px;background:#333;border-radius:3px;overflow:hidden;margin-top:10px;display:none}
+.imgs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}.imgs img{width:100%;aspect-ratio:3/4;object-fit:cover;border-radius:8px;display:block}
 .bar i{display:block;height:100%;width:0;background:var(--acc)}
 </style>
 </head>
 <body>
 <main>
 <h1>Tải TikTok</h1>
-<p class="sub">Dán link, tải video không logo, lưu vào Ảnh.</p>
+<p class="sub">Dán link TikTok, tải video không logo hoặc ảnh, lưu vào Ảnh.</p>
 <div class="row">
   <input id="u" type="url" inputmode="url" placeholder="https://vt.tiktok.com/..." autocomplete="off">
   <button class="paste" id="paste">Dán</button>
@@ -44,6 +45,7 @@ video{width:100%;max-height:60vh;border-radius:12px;background:#000;display:bloc
 <div id="msg"></div>
 <div class="card" id="card">
   <video id="v" controls playsinline></video>
+  <div class="imgs" id="imgs"></div>
   <div class="t" id="title"></div>
   <label class="hd"><input type="checkbox" id="hd" checked style="flex:none;width:20px;height:20px"> Chất lượng HD</label>
   <button class="save" id="save">Lưu vào Ảnh</button>
@@ -72,16 +74,20 @@ async function get(){
     const j=await r.json();
     if(j.code!==0||!j.data)throw new Error(j.msg||'Không tìm thấy video');
     data=j.data;
-    if(!data.play)throw new Error('Bài này là ảnh, chưa hỗ trợ.');
-    $('v').src=data.play;
+    const im=data.images||[];
+    $('imgs').innerHTML='';
+    for(const u of im){const i=document.createElement('img');i.src=u;i.loading='lazy';$('imgs').appendChild(i)}
+    $('v').style.display=im.length?'none':'block';
+    if(im.length)$('v').removeAttribute('src');else $('v').src=data.play;
+    $('save').textContent=im.length?'Lưu '+im.length+' ảnh vào Ảnh':'Lưu vào Ảnh';
     $('title').textContent=data.title||'';
-    $('hd').parentElement.style.display=data.hdplay?'flex':'none';
+    $('hd').parentElement.style.display=data.hdplay&&!im.length?'flex':'none';
     $('card').classList.add('on');msg('');
   }catch(e){msg('Lỗi: '+e.message+'. Thử lại sau vài giây.',1)}
   $('go').disabled=false;
 }
 
-async function blobOf(src){
+async function blobOf(src,type='video/mp4'){
   const r=await fetch(src);
   if(!r.ok)throw new Error('Tải video thất bại ('+r.status+')');
   const total=+r.headers.get('content-length')||0,rd=r.body.getReader(),parts=[];let got=0;
@@ -89,29 +95,37 @@ async function blobOf(src){
   for(;;){const{done,value}=await rd.read();if(done)break;parts.push(value);got+=value.length;
     $('bar').firstChild.style.width=total?(got/total*100)+'%':'50%';
     msg('Đang tải '+(got/1048576).toFixed(1)+' MB'+(total?' / '+(total/1048576).toFixed(1)+' MB':''))}
-  return new Blob(parts,{type:'video/mp4'});
+  return new Blob(parts,{type});
 }
 
 $('save').onclick=async()=>{
   if(!data)return;
   $('save').disabled=true;
   try{
-    const src=($('hd').checked&&data.hdplay)||data.play;
-    let blob;
-    try{blob=await blobOf(src)}catch{blob=await blobOf('https://www.tikwm.com/video/media/play/'+data.id+'.mp4')}
-    const file=new File([blob],'tiktok_'+data.id+'.mp4',{type:'video/mp4'});
-    if(navigator.canShare&&navigator.canShare({files:[file]})){
-      msg('Chọn "Lưu video" để vào Ảnh.');
-      try{await navigator.share({files:[file]});msg('Xong.')}
+    const im=data.images||[],files=[];
+    if(im.length){
+      for(let k=0;k<im.length;k++){const b=await blobOf(im[k],'image/jpeg');files.push(new File([b],'tiktok_'+data.id+'_'+(k+1)+'.jpg',{type:'image/jpeg'}))}
+    }else{
+      const src=($('hd').checked&&data.hdplay)||data.play;
+      let blob;
+      try{blob=await blobOf(src)}catch{blob=await blobOf('https://www.tikwm.com/video/media/play/'+data.id+'.mp4')}
+      files.push(new File([blob],'tiktok_'+data.id+'.mp4',{type:'video/mp4'}));
+    }
+    if(navigator.canShare&&navigator.canShare({files})){
+      msg(im.length?'Chọn "Lưu '+im.length+' hình ảnh" để vào Ảnh.':'Chọn "Lưu video" để vào Ảnh.');
+      try{await navigator.share({files});msg('Xong.')}
       catch(e){if(e.name!=='AbortError')throw e;msg('Đã huỷ. Bấm lại để lưu.')}
     }else{
-      const a=document.createElement('a');a.href=URL.createObjectURL(file);a.download=file.name;
-      document.body.appendChild(a);a.click();a.remove();
+      for(const file of files){const a=document.createElement('a');a.href=URL.createObjectURL(file);a.download=file.name;
+      document.body.appendChild(a);a.click();a.remove()}
       msg('Đã tải file về máy.');
     }
   }catch(e){msg('Lỗi: '+e.message,1)}
   $('save').disabled=false;$('bar').style.display='none';
 };
+
+const q=new URLSearchParams(location.search).get('u');
+if(q){$('u').value=q;history.replaceState(null,'',location.pathname);get()}
 }
 </script>
 </body>
